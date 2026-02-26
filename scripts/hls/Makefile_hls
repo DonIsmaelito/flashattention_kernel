@@ -1,0 +1,79 @@
+# Origin: adapted from Lab 2/Lab 3 scripts/hls/Makefile_hls.
+ifeq (Ubuntu,$(shell grep -o Ubuntu /etc/issue))
+	CRT_LIB_DIR = /usr/lib/x86_64-linux-gnu
+else
+	CRT_LIB_DIR = /usr/lib64
+endif
+
+TOT := $(if $(REPO_TOP),$(REPO_TOP),$(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../..))
+
+CATAPULT_HOME ?= /cad/mentor/2024.2_1
+CONNECTIONS_HOME ?= $(CATAPULT_HOME)/Mgc_home/shared/pkgs/matchlib_connections
+RAPIDJSON_HOME ?= $(CATAPULT_HOME)/Mgc_home/shared
+MATCHLIB_HOME ?= $(CATAPULT_HOME)/Mgc_home/shared/pkgs/matchlib/cmod
+BOOST_HOME ?= /cad/xilinx/vitis/2020.1/Vitis/2020.1/cardano/tps/boost_1_64_0
+INCLUDE ?= $(REPO_TOP)/src/include
+
+export ROOT ?= $(TOT)
+export TOP_NAME ?= $(shell basename `pwd`)
+export CLK_PERIOD ?= 4.0
+export SRC_PATH ?= $(ROOT)/src
+export SEARCH_PATH ?= $(MATCHLIB_HOME)/include $(CONNECTIONS_HOME)/include $(RAPIDJSON_HOME)/include $(BOOST_HOME) $(INCLUDE)
+export HLS_CATAPULT ?= 1
+export RUN_SCVERIFY ?= 0
+export SYSTEMC_DESIGN ?= 1
+export RUN_CDESIGN_CHECKER ?= 0
+export COMPILER_FLAGS ?=
+export HLS_SCRIPTS ?= $(REPO_TOP)/scripts/hls
+
+SIM_MODE ?= 1
+ifeq ($(SIM_MODE),1)
+	COMPILER_FLAGS += CONNECTIONS_ACCURATE_SIM SC_INCLUDE_DYNAMIC_PROCESSES
+endif
+ifeq ($(SIM_MODE),2)
+	COMPILER_FLAGS += CONNECTIONS_FAST_SIM SC_INCLUDE_DYNAMIC_PROCESSES
+endif
+
+RAND_STALL ?= 0
+ifeq ($(RAND_STALL),1)
+	COMPILER_FLAGS += CONN_RAND_STALL
+endif
+
+export FSDB_VCS_RD_SC_VALPTR_PROTECT=1
+NOVAS_HOME = $(VERDI_HOME)
+
+hls: clean
+	export NOVAS_INST_DIR=$(NOVAS_HOME); \
+	export LIBRARY_PATH=$(CRT_LIB_DIR):$$LIBRARY_PATH; \
+	catapult -shell -product ultra -file $(HLS_SCRIPTS)/go_hls.tcl
+
+hls_gui: clean
+	export NOVAS_INST_DIR=$(NOVAS_HOME); \
+	export LIBRARY_PATH=$(CRT_LIB_DIR):$$LIBRARY_PATH; \
+	catapult -product ultra -file $(HLS_SCRIPTS)/go_hls.tcl
+
+shell:
+	catapult -shell -product ultra
+
+gui:
+	catapult -product ultra
+
+vcs_sim:
+	export NOVAS_INST_DIR=$(NOVAS_HOME); \
+	export LIBRARY_PATH=$(CRT_LIB_DIR):$$LIBRARY_PATH; \
+	catapult -shell -product ultra -file $(HLS_SCRIPTS)/go_vcs.tcl
+
+vcs_debug:
+	export NOVAS_INST_DIR=$(NOVAS_HOME); \
+	export LIBRARY_PATH=$(CRT_LIB_DIR):$$LIBRARY_PATH; \
+	catapult -shell -product ultra -file $(HLS_SCRIPTS)/go_vcsdebug.tcl
+
+cdc:
+	env RUN_CDESIGN_CHECKER=1 catapult -shell -product ultra -file $(HLS_SCRIPTS)/go_hls.tcl
+
+.PHONY: clean
+clean:
+	/bin/rm -rf ./catapult_cache
+	/bin/rm -rf ./*~ ./*.key ./core* ./Catapult* ./catapult* ./*.log
+	/bin/rm -rf ./design_checker_*.tcl ./DVE* ./verdi* ./slec* ./novas*
+	/bin/rm -rf ./*.fsdb ./*.saif* ./*.vpd

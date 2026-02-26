@@ -1,0 +1,54 @@
+# Origin: adapted from Lab 2/Lab 3 scripts/hls/Makefile_src.
+TOT := $(if $(REPO_TOP),$(REPO_TOP),$(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../..))
+ROOT ?= $(TOT)
+
+BOOST_INCL ?= /cad/xilinx/vitis/2020.1/Vitis/2020.1/cardano/tps/boost_1_64_0
+INCLUDE ?= $(REPO_TOP)/src/include
+CATAPULT_HOME ?= /cad/mentor/2024.2_1
+SYSTEMC_HOME ?= $(CATAPULT_HOME)/Mgc_home/shared
+BOOST_HOME ?= $(SYSTEMC_HOME)/pkgs/boostpp/pp
+
+CONNECTIONS_HOME ?= $(CATAPULT_HOME)/Mgc_home/shared/pkgs/matchlib_connections
+RAPIDJSON_HOME ?= $(CATAPULT_HOME)/Mgc_home/shared
+MATCHLIB_HOME ?= $(CATAPULT_HOME)/Mgc_home/shared/pkgs/matchlib/cmod
+
+CC = g++
+
+INCDIR ?=
+INCDIR += -I. -I$(SYSTEMC_HOME)/include -I$(BOOST_INCL) -I$(CATAPULT_HOME)/Mgc_home/shared/include -I$(INCLUDE)
+INCDIR += -I$(CONNECTIONS_HOME)/include
+INCDIR += -I$(RAPIDJSON_HOME)/include
+INCDIR += -I$(MATCHLIB_HOME)/include
+
+LIBDIR ?=
+LIBDIR += -L. -L$(SYSTEMC_HOME)/lib -L$(BOOST_HOME)/lib
+
+CFLAGS ?=
+CFLAGS += -Wall -Wno-unknown-pragmas -Wno-virtual-move-assign -Wno-unused-local-typedefs -std=c++11 $(INCDIR) $(LIBDIR)
+
+HLS_CATAPULT ?= 1
+ifeq ($(HLS_CATAPULT),1)
+  CFLAGS += -DHLS_CATAPULT
+endif
+
+LIBS ?=
+LIBS += -lstdc++ -lsystemc -lm -lpthread
+
+SIM_MODE ?= 1
+ifeq ($(SIM_MODE),1)
+	USER_FLAGS += -DCONNECTIONS_ACCURATE_SIM -DSC_INCLUDE_DYNAMIC_PROCESSES
+endif
+ifeq ($(SIM_MODE),2)
+	USER_FLAGS += -DCONNECTIONS_FAST_SIM -DSC_INCLUDE_DYNAMIC_PROCESSES
+endif
+
+ifeq ($(RAND_STALL),1)
+	USER_FLAGS += -DCONN_RAND_STALL
+endif
+
+.PHONY: Build
+Build: all
+
+clean:
+	rm -rf *.o sim_* dump.vcd
+	rm -rf $(LOGFILE)
