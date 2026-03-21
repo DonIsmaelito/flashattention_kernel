@@ -44,11 +44,11 @@ using AccType = ac_fixed<32, 12, true, AC_RND, AC_SAT>;
 using IndexType = NVUINT16;
 
 // Vector types
-using QVecType = nvhls::nvhls_vector<DataType, kHeadDim>;
-using KVecType = nvhls::nvhls_vector<DataType, kHeadDim>;
-using VVecType = nvhls::nvhls_vector<DataType, kHeadDim>;
-using OVecType = nvhls::nvhls_vector<DataType, kHeadDim>;
-using FeatureVecType = nvhls::nvhls_vector<DataType, kNumFeatures>;
+using QVecType = nvhls::nv_scvector<DataType, kHeadDim>;
+using KVecType = nvhls::nv_scvector<DataType, kHeadDim>;
+using VVecType = nvhls::nv_scvector<DataType, kHeadDim>;
+using OVecType = nvhls::nv_scvector<DataType, kHeadDim>;
+using FeatureVecType = nvhls::nv_scvector<DataType, kNumFeatures>;
 
 struct KernelConfig {
   NVUINT1 is_valid;

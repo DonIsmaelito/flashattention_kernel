@@ -68,8 +68,8 @@ public:
   template <int OutDim, int InDim>
   void MatVecMultiply(
       const spec::DataType weights[OutDim][InDim],
-      const nvhls::nvhls_vector<spec::DataType, InDim>& input,
-      nvhls::nvhls_vector<spec::DataType, OutDim>& output) {
+      const nvhls::nv_scvector<spec::DataType, InDim>& input,
+      nvhls::nv_scvector<spec::DataType, OutDim>& output) {
 #pragma hls_pipeline_init_interval 1
     for (int r = 0; r < OutDim; r++) {
       spec::AccType sum = 0;
