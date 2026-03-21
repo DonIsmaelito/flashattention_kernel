@@ -25,8 +25,8 @@ static const spec::ScoreType kScoreNegInf = spec::ScoreType(-64.0);
 // Fully unrolled dot product: 64 parallel multiplies + reduction tree
 template <int D>
 inline spec::ScoreType DotProduct(
-    const nvhls::nvhls_vector<spec::DataType, D>& q,
-    const nvhls::nvhls_vector<spec::DataType, D>& k) {
+    const nvhls::nv_scvector<spec::DataType, D>& q,
+    const nvhls::nv_scvector<spec::DataType, D>& k) {
   spec::ScoreType sum = 0;
 #pragma hls_unroll yes
   for (int d = 0; d < D; d++) {
@@ -73,7 +73,7 @@ inline void ScaleAccVector(
 template <int D>
 inline void AddWeightedValue(
     spec::AccType vec[D],
-    const nvhls::nvhls_vector<spec::DataType, D>& value,
+    const nvhls::nv_scvector<spec::DataType, D>& value,
     const spec::ExpType& weight) {
 #pragma hls_unroll yes
   for (int d = 0; d < D; d++) {
@@ -393,8 +393,10 @@ public:
         continue;
       }
 
-      const spec::ExpType inv_sum =
-          (row_sum[r] > spec::ExpType(0)) ? (spec::ExpType(1.0) / row_sum[r]) : spec::ExpType(0);
+      spec::ExpType inv_sum = spec::ExpType(0);
+      if (row_sum[r] > spec::ExpType(0)) {
+        inv_sum = spec::ExpType(spec::ExpType(1.0) / row_sum[r]);
+      }
 
 #pragma hls_unroll yes
       for (int d = 0; d < spec::kHeadDim; d++) {
@@ -402,7 +404,8 @@ public:
         o_mem[q_base + r][d] = out_v;
       }
 
-      int contrib = (int)(o_mem[q_base + r][0] * spec::DataType(64));
+      spec::AccType tmp = spec::AccType(o_mem[q_base + r][0]) * spec::AccType(64);
+      int contrib = tmp.to_int();
       if (contrib < 0) {
         contrib = -contrib;
       }
