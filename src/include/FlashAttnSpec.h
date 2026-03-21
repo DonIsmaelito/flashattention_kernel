@@ -6,6 +6,7 @@
 #include <ac_fixed.h>
 #include <nvhls_int.h>
 #include <nvhls_vector.h>
+#include <connections/marshaller.h>
 
 namespace spec {
 
@@ -57,6 +58,30 @@ struct KernelConfig {
     seq_len = 0;
     anomaly_threshold = DataType(0.5);
   }
+
+  static const unsigned int width =
+      NVUINT1::width + IndexType::width + DataType::width;
+
+  template <unsigned int Size>
+  void Marshall(Marshaller<Size>& m) {
+    m& is_valid;
+    m& seq_len;
+    m& anomaly_threshold;
+  }
+
+  inline friend void sc_trace(sc_trace_file* tf,
+                               const KernelConfig& v,
+                               const std::string& name) {
+    sc_trace(tf, v.is_valid, name + ".is_valid");
+    sc_trace(tf, v.seq_len, name + ".seq_len");
+    sc_trace(tf, v.anomaly_threshold, name + ".anomaly_threshold");
+  }
+
+  inline friend std::ostream& operator<<(std::ostream& os,
+                                          const KernelConfig& v) {
+    os << "valid=" << v.is_valid << " seq_len=" << v.seq_len;
+    return os;
+  }
 };
 
 struct CoreStatus {
@@ -70,6 +95,32 @@ struct CoreStatus {
     checksum = 0;
     cycle_count = 0;
     anomaly_alert = 0;
+  }
+
+  static const unsigned int width =
+      NVUINT1::width + NVUINT32::width + NVUINT32::width + NVUINT1::width;
+
+  template <unsigned int Size>
+  void Marshall(Marshaller<Size>& m) {
+    m& valid;
+    m& checksum;
+    m& cycle_count;
+    m& anomaly_alert;
+  }
+
+  inline friend void sc_trace(sc_trace_file* tf,
+                               const CoreStatus& v,
+                               const std::string& name) {
+    sc_trace(tf, v.valid, name + ".valid");
+    sc_trace(tf, v.checksum, name + ".checksum");
+    sc_trace(tf, v.cycle_count, name + ".cycle_count");
+    sc_trace(tf, v.anomaly_alert, name + ".anomaly_alert");
+  }
+
+  inline friend std::ostream& operator<<(std::ostream& os,
+                                          const CoreStatus& v) {
+    os << "valid=" << v.valid << " cycles=" << v.cycle_count;
+    return os;
   }
 };
 
