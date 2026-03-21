@@ -1,4 +1,4 @@
-
+#%Module
 set root /cad/mentor/2024.2_1
 prepend-path PATH $root/bin
 prepend-path LD_LIBRARY_PATH $root/lib
