@@ -1,4 +1,4 @@
-# Origin: adapted from Lab 2/Lab 3 setup.csh.
+# Adapted from Lab 2 setup.csh.
 setenv REPO_TOP `realpath ./`
 setenv SRC_HOME `realpath ./src/`
 setenv HLS_HOME `realpath ./hls/`

@@ -1,4 +1,4 @@
-# Origin: adapted from Lab 3 design_top/Makefile.
+# Adapted from Lab 3 design_top/Makefile.
 DESIGN_NAME ?= FlashAttnKernel
 CL_DIR ?= $(CL_DIR)
 CL_DESIGN_NAME ?= $(CL_DESIGN_NAME)

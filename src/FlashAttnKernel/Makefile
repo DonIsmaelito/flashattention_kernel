@@ -1,4 +1,4 @@
-# Origin: adapted from Lab 3 src/GBModule/Makefile.
+# Adapted from Lab 3 src/GBModule/Makefile.
 LOGFILE = build.log
 CFLAGS = -DHLS_ALGORITHMICC
 DEBUG_FLAG = -DDEBUG_LEVEL=5

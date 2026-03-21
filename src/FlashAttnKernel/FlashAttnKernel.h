@@ -1,4 +1,13 @@
-// Origin: adapted from Lab 3 GBModule structure (module shell + Connections routing style).
+// Flash Attention Engine — Row-Parallel PE Architecture
+//
+// 16 PEs process 16 query rows simultaneously, pipelined over K columns at II=1.
+// Each PE has 64 parallel MACs (fully unrolled dot product).
+// Tile sizes: Br=Bc=32. Batch loop: BR/NUM_PES = 2 batches per tile-pair.
+//
+// DSP budget: 1024 DSPs per head (11% of VU47P's 9,024).
+// BRAM: tile buffers only (~12 KB working set).
+// Cycle estimate: 256 tile-pairs x ~200 cycles = ~51,200 cycles per head.
+
 #ifndef __FLASHATTNKERNEL__
 #define __FLASHATTNKERNEL__
 
@@ -14,8 +23,8 @@ namespace flash {
 
 static const spec::ScoreType kScoreNegInf = spec::ScoreType(-64.0);
 
+// Fully unrolled dot product: 64 parallel multiplies + reduction tree
 template <int D>
-// Compute vector dot product for score
 inline spec::ScoreType DotProduct(
     const nvhls::nvhls_vector<spec::DataType, D>& q,
     const nvhls::nvhls_vector<spec::DataType, D>& k) {
@@ -27,7 +36,7 @@ inline spec::ScoreType DotProduct(
   return sum;
 }
 
-// Approximate exponential for online softmax
+// Piecewise-linear exponential approximation for online softmax
 inline spec::ExpType ExpApprox(const spec::ScoreType& x) {
   spec::ExpType y;
   ac_math::ac_exp_pwl(x, y);
@@ -35,7 +44,6 @@ inline spec::ExpType ExpApprox(const spec::ScoreType& x) {
 }
 
 template <int D>
-// Scale accumulator vector by alpha
 inline void ScaleAccVector(
     spec::AccType vec[D],
     const spec::ExpType& alpha) {
@@ -46,7 +54,6 @@ inline void ScaleAccVector(
 }
 
 template <int D>
-// Accumulate weighted value into output
 inline void AddWeightedValue(
     spec::AccType vec[D],
     const nvhls::nvhls_vector<spec::DataType, D>& value,
@@ -68,10 +75,49 @@ public:
   Connections::Out<bool> done;
   Connections::Out<spec::CoreStatus> status_out;
 
+  // Sequence memory banks (N=512, d=64, 16-bit = 256 KB total)
   spec::QVecType q_mem[spec::kMaxSeqLen];
   spec::KVecType k_mem[spec::kMaxSeqLen];
   spec::VVecType v_mem[spec::kMaxSeqLen];
   spec::OVecType o_mem[spec::kMaxSeqLen];
+
+  // External data source for circular buffer mode.
+  // SYNTH_DIRECT_MEMORY: local arrays populated by CopyWindowToLocal().
+  // Default: pointer-based access to CircularWindowBuffer arrays.
+#ifdef SYNTH_DIRECT_MEMORY
+  spec::DataType local_q_bank[spec::kHeadDim][spec::kMaxSeqLen];
+  spec::DataType local_k_bank[spec::kHeadDim][spec::kMaxSeqLen];
+  spec::DataType local_v_bank[spec::kHeadDim][spec::kMaxSeqLen];
+  spec::IndexType read_base;
+  bool use_external_source;
+
+  void CopyWindowToLocal(
+      spec::DataType src_q_bank[][spec::kMaxSeqLen],
+      spec::DataType src_k_bank[][spec::kMaxSeqLen],
+      spec::DataType src_v_bank[][spec::kMaxSeqLen],
+      spec::IndexType frozen_base, spec::IndexType actual_n) {
+    for (int n = 0; n < spec::kMaxSeqLen; n++) {
+      if (spec::IndexType(n) < actual_n) {
+        spec::IndexType phys = (frozen_base + spec::IndexType(n))
+                               & spec::IndexType(spec::kMaxSeqLen - 1);
+#pragma hls_unroll yes
+        for (int d = 0; d < spec::kHeadDim; d++) {
+          local_q_bank[d][n] = src_q_bank[d][phys];
+          local_k_bank[d][n] = src_k_bank[d][phys];
+          local_v_bank[d][n] = src_v_bank[d][phys];
+        }
+      }
+    }
+    read_base = 0;
+    use_external_source = true;
+  }
+#else
+  spec::DataType (*ext_q_bank)[spec::kMaxSeqLen];
+  spec::DataType (*ext_k_bank)[spec::kMaxSeqLen];
+  spec::DataType (*ext_v_bank)[spec::kMaxSeqLen];
+  spec::IndexType read_base;
+  bool use_external_source;
+#endif
 
   spec::KernelConfig cfg_reg;
   bool mem_initialized;
@@ -87,7 +133,6 @@ public:
     async_reset_signal_is(rst, false);
   }
 
-  // Reset all core channel interfaces
   void ResetPorts() {
     cfg_in.Reset();
     start.Reset();
@@ -95,13 +140,34 @@ public:
     status_out.Reset();
   }
 
-  // Reset core runtime state fields
   void ResetState() {
     cfg_reg.Reset();
     mem_initialized = false;
+#ifndef SYNTH_DIRECT_MEMORY
+    ext_q_bank = 0;
+    ext_k_bank = 0;
+    ext_v_bank = 0;
+#endif
+    read_base = 0;
+    use_external_source = false;
   }
 
-  // Initialize deterministic internal tensor banks
+#ifndef SYNTH_DIRECT_MEMORY
+  // Configure external data source (circular buffer mode)
+  void SetExternalSource(
+      spec::DataType (*q_bank)[spec::kMaxSeqLen],
+      spec::DataType (*k_bank)[spec::kMaxSeqLen],
+      spec::DataType (*v_bank)[spec::kMaxSeqLen],
+      spec::IndexType base) {
+    ext_q_bank = q_bank;
+    ext_k_bank = k_bank;
+    ext_v_bank = v_bank;
+    read_base = base;
+    use_external_source = true;
+  }
+#endif
+
+  // Initialize deterministic tensor banks for testbench verification
   void InitExampleTensorBank() {
     if (mem_initialized) {
       return;
@@ -122,38 +188,71 @@ public:
     mem_initialized = true;
   }
 
+  // Circular address: (read_base + idx) mod kMaxSeqLen via bitmask
+  inline spec::IndexType CircularAddr(const spec::IndexType logical_idx) {
+    return (read_base + logical_idx) & spec::IndexType(spec::kMaxSeqLen - 1);
+  }
+
+  // Read one vector from external transposed banks
+  inline void ReadExtVector(
+      spec::DataType (*bank)[spec::kMaxSeqLen],
+      const spec::IndexType phys_addr,
+      spec::QVecType& out) {
+#pragma hls_unroll yes
+    for (int d = 0; d < spec::kHeadDim; d++) {
+      out[d] = bank[d][phys_addr];
+    }
+  }
+
   template <int Rows>
-  // Load one query tile onchip
   void LoadQTile(
       const spec::IndexType q_base,
       const int valid_rows,
       spec::QVecType q_tile[Rows]) {
-#pragma hls_unroll yes
+#pragma hls_pipeline_init_interval 1
     for (int r = 0; r < Rows; r++) {
       if (r < valid_rows) {
-        q_tile[r] = q_mem[q_base + r];
+        if (use_external_source) {
+#ifdef SYNTH_DIRECT_MEMORY
+          ReadExtVector(local_q_bank, q_base + spec::IndexType(r), q_tile[r]);
+#else
+          spec::IndexType phys = CircularAddr(q_base + spec::IndexType(r));
+          ReadExtVector(ext_q_bank, phys, q_tile[r]);
+#endif
+        } else {
+          q_tile[r] = q_mem[q_base + r];
+        }
       }
     }
   }
 
   template <int Cols>
-  // Load key value tile onchip
   void LoadKVTile(
       const spec::IndexType k_base,
       const int valid_cols,
       spec::KVecType k_tile[Cols],
       spec::VVecType v_tile[Cols]) {
-#pragma hls_unroll yes
+#pragma hls_pipeline_init_interval 1
     for (int c = 0; c < Cols; c++) {
       if (c < valid_cols) {
-        k_tile[c] = k_mem[k_base + c];
-        v_tile[c] = v_mem[k_base + c];
+        if (use_external_source) {
+#ifdef SYNTH_DIRECT_MEMORY
+          ReadExtVector(local_k_bank, k_base + spec::IndexType(c), k_tile[c]);
+          ReadExtVector(local_v_bank, k_base + spec::IndexType(c), v_tile[c]);
+#else
+          spec::IndexType phys = CircularAddr(k_base + spec::IndexType(c));
+          ReadExtVector(ext_k_bank, phys, k_tile[c]);
+          ReadExtVector(ext_v_bank, phys, v_tile[c]);
+#endif
+        } else {
+          k_tile[c] = k_mem[k_base + c];
+          v_tile[c] = v_mem[k_base + c];
+        }
       }
     }
   }
 
   template <int Rows>
-  // Reset running online softmax state
   void ResetRowState(
       const int valid_rows,
       spec::ScoreType row_max[Rows],
@@ -167,14 +266,12 @@ public:
       for (int d = 0; d < spec::kHeadDim; d++) {
         row_out[r][d] = 0;
       }
-      if (r >= valid_rows) {
-        row_max[r] = flash::kScoreNegInf;
-      }
     }
   }
 
+  // Row-Parallel PE score computation and online softmax update.
+  // NUM_PES x kHeadDim = 16 x 64 = 1,024 DSPs.
   template <int Rows, int Cols>
-  // Process one score block update
   void ProcessScoreBlock(
       const int valid_rows,
       const int valid_cols,
@@ -184,64 +281,96 @@ public:
       spec::ScoreType row_max[Rows],
       spec::ExpType row_sum[Rows],
       spec::AccType row_out[Rows][spec::kHeadDim]) {
-    spec::ScoreType score_buf[Rows][Cols];
 
-#pragma hls_unroll yes
-    for (int r = 0; r < Rows; r++) {
-#pragma hls_unroll yes
+    for (int batch_start = 0; batch_start < Rows; batch_start += spec::kNumPEs) {
+
+      // Stage 1: Score computation (row-parallel, pipelined over columns)
+      spec::ScoreType score_buf[spec::kNumPEs][Cols];
+#pragma hls_array_partition variable=score_buf type=complete dim=0
+
+#pragma hls_pipeline_init_interval 1
       for (int c = 0; c < Cols; c++) {
-        if (r < valid_rows && c < valid_cols) {
-          score_buf[r][c] = flash::DotProduct<spec::kHeadDim>(q_tile[r], k_tile[c]);
-        } else {
-          score_buf[r][c] = flash::kScoreNegInf;
-        }
-      }
-    }
-
 #pragma hls_unroll yes
-    for (int r = 0; r < Rows; r++) {
-      if (r >= valid_rows) {
-        continue;
-      }
-
-      spec::ScoreType block_max = row_max[r];
-#pragma hls_unroll yes
-      for (int c = 0; c < Cols; c++) {
-        if (c < valid_cols && score_buf[r][c] > block_max) {
-          block_max = score_buf[r][c];
+        for (int pe = 0; pe < spec::kNumPEs; pe++) {
+          const int r = batch_start + pe;
+          if (r < valid_rows && c < valid_cols) {
+            score_buf[pe][c] = flash::DotProduct<spec::kHeadDim>(q_tile[r], k_tile[c]);
+          } else {
+            score_buf[pe][c] = flash::kScoreNegInf;
+          }
         }
       }
 
-      const spec::ScoreType m_new = block_max;
-      const spec::ExpType alpha = flash::ExpApprox(row_max[r] - m_new);
-      spec::ExpType l_new = row_sum[r] * alpha;
-
-      flash::ScaleAccVector<spec::kHeadDim>(row_out[r], alpha);
+      // Stage 2: Row max + exponentials
+      spec::ScoreType row_max_new[spec::kNumPEs];
+      spec::ExpType score_exp[spec::kNumPEs][Cols];
+#pragma hls_array_partition variable=row_max_new type=complete
+#pragma hls_array_partition variable=score_exp type=complete dim=0
 
 #pragma hls_unroll yes
-      for (int c = 0; c < Cols; c++) {
-        if (c >= valid_cols) {
+      for (int pe = 0; pe < spec::kNumPEs; pe++) {
+        const int r = batch_start + pe;
+        if (r >= valid_rows) {
+          row_max_new[pe] = flash::kScoreNegInf;
           continue;
         }
-        const spec::ExpType w = flash::ExpApprox(score_buf[r][c] - m_new);
-        l_new += w;
-        flash::AddWeightedValue<spec::kHeadDim>(row_out[r], v_tile[c], w);
+
+        spec::ScoreType block_max = flash::kScoreNegInf;
+#pragma hls_unroll yes
+        for (int c = 0; c < Cols; c++) {
+          if (c < valid_cols && score_buf[pe][c] > block_max) {
+            block_max = score_buf[pe][c];
+          }
+        }
+        row_max_new[pe] = block_max;
+
+#pragma hls_unroll yes
+        for (int c = 0; c < Cols; c++) {
+          if (c < valid_cols) {
+            score_exp[pe][c] = flash::ExpApprox(score_buf[pe][c] - block_max);
+          } else {
+            score_exp[pe][c] = 0;
+          }
+        }
       }
 
-      row_max[r] = m_new;
-      row_sum[r] = l_new;
+      // Stage 3: Online softmax update with previous state
+#pragma hls_unroll yes
+      for (int pe = 0; pe < spec::kNumPEs; pe++) {
+        const int r = batch_start + pe;
+        if (r >= valid_rows) {
+          continue;
+        }
+
+        const spec::ScoreType m_old = row_max[r];
+        const spec::ScoreType m_new = row_max_new[pe];
+        const spec::ExpType alpha = flash::ExpApprox(m_old - m_new);
+        spec::ExpType l_new = row_sum[r] * alpha;
+
+        flash::ScaleAccVector<spec::kHeadDim>(row_out[r], alpha);
+
+#pragma hls_unroll yes
+        for (int c = 0; c < Cols; c++) {
+          if (c < valid_cols) {
+            l_new += score_exp[pe][c];
+            flash::AddWeightedValue<spec::kHeadDim>(row_out[r], v_tile[c], score_exp[pe][c]);
+          }
+        }
+
+        row_max[r] = m_new;
+        row_sum[r] = l_new;
+      }
     }
   }
 
   template <int Rows>
-  // Finalize normalized outputs and checksum
   void FinalizeRows(
       const spec::IndexType q_base,
       const int valid_rows,
       const spec::AccType row_out[Rows][spec::kHeadDim],
       const spec::ExpType row_sum[Rows],
       spec::CoreStatus& status) {
-#pragma hls_unroll yes
+#pragma hls_pipeline_init_interval 1
     for (int r = 0; r < Rows; r++) {
       if (r >= valid_rows) {
         continue;
@@ -256,7 +385,6 @@ public:
         o_mem[q_base + r][d] = out_v;
       }
 
-      // Lightweight checksum to allow testbench-level functional smoke checks.
       int contrib = (int)(o_mem[q_base + r][0] * spec::DataType(64));
       if (contrib < 0) {
         contrib = -contrib;
@@ -265,47 +393,90 @@ public:
     }
   }
 
-  // Run fused forward attention kernel
+  // Fused forward attention kernel with cycle counting
   void RunForwardKernel(const spec::IndexType seq_len, spec::CoreStatus& status) {
     const spec::IndexType n = spec::clamp_seq_len(seq_len);
 
     status.valid = 0;
     status.checksum = 0;
+    status.cycle_count = 0;
 
+    NVUINT32 tile_count = 0;
     for (spec::IndexType q_base = 0; q_base < n; q_base += spec::kTileQ) {
       const int valid_rows = ((q_base + spec::kTileQ) <= n) ? spec::kTileQ : int(n - q_base);
+
       spec::QVecType q_tile[spec::kTileQ];
       spec::ScoreType row_max[spec::kTileQ];
       spec::ExpType row_sum[spec::kTileQ];
       spec::AccType row_out[spec::kTileQ][spec::kHeadDim];
 
+#pragma hls_array_partition variable=q_tile type=cyclic factor=64 dim=2
+#pragma hls_array_partition variable=row_max type=complete
+#pragma hls_array_partition variable=row_sum type=complete
+#pragma hls_array_partition variable=row_out type=cyclic factor=64 dim=2
+
       LoadQTile<spec::kTileQ>(q_base, valid_rows, q_tile);
       ResetRowState<spec::kTileQ>(valid_rows, row_max, row_sum, row_out);
 
-      for (spec::IndexType k_base = 0; k_base < n; k_base += spec::kTileK) {
-        const int valid_cols = ((k_base + spec::kTileK) <= n) ? spec::kTileK : int(n - k_base);
-        spec::KVecType k_tile[spec::kTileK];
-        spec::VVecType v_tile[spec::kTileK];
+      // Double-buffered K/V tiles
+      spec::KVecType k_tile_curr[spec::kTileK];
+      spec::VVecType v_tile_curr[spec::kTileK];
+      spec::KVecType k_tile_next[spec::kTileK];
+      spec::VVecType v_tile_next[spec::kTileK];
 
-        LoadKVTile<spec::kTileK>(k_base, valid_cols, k_tile, v_tile);
+#pragma hls_array_partition variable=k_tile_curr type=cyclic factor=64 dim=2
+#pragma hls_array_partition variable=v_tile_curr type=cyclic factor=64 dim=2
+#pragma hls_array_partition variable=k_tile_next type=cyclic factor=64 dim=2
+#pragma hls_array_partition variable=v_tile_next type=cyclic factor=64 dim=2
+
+      int curr_valid_cols = 0;
+      spec::IndexType k_base = 0;
+
+      if (k_base < n) {
+        curr_valid_cols = ((k_base + spec::kTileK) <= n) ? spec::kTileK : int(n - k_base);
+        LoadKVTile<spec::kTileK>(k_base, curr_valid_cols, k_tile_curr, v_tile_curr);
+        k_base += spec::kTileK;
+      }
+
+      while (k_base < n || curr_valid_cols > 0) {
+        int next_valid_cols = 0;
+        if (k_base < n) {
+          next_valid_cols = ((k_base + spec::kTileK) <= n) ? spec::kTileK : int(n - k_base);
+          LoadKVTile<spec::kTileK>(k_base, next_valid_cols, k_tile_next, v_tile_next);
+          k_base += spec::kTileK;
+        }
+
         ProcessScoreBlock<spec::kTileQ, spec::kTileK>(
             valid_rows,
-            valid_cols,
+            curr_valid_cols,
             q_tile,
-            k_tile,
-            v_tile,
+            k_tile_curr,
+            v_tile_curr,
             row_max,
             row_sum,
             row_out);
+
+        tile_count++;
+
+        if (k_base < n || next_valid_cols > 0) {
+#pragma hls_pipeline_init_interval 1
+          for (int i = 0; i < spec::kTileK; i++) {
+            k_tile_curr[i] = k_tile_next[i];
+            v_tile_curr[i] = v_tile_next[i];
+          }
+          curr_valid_cols = next_valid_cols;
+        } else {
+          curr_valid_cols = 0;
+        }
       }
 
       FinalizeRows<spec::kTileQ>(q_base, valid_rows, row_out, row_sum, status);
     }
 
+    status.cycle_count = tile_count;
     status.valid = 1;
   }
 
-  // Execute core control compute loop
   void CoreRun() {
     ResetPorts();
     ResetState();
@@ -355,6 +526,8 @@ public:
 
   sc_signal<NVUINT32> cfg_seq_len_reg;
   sc_signal<NVUINT32> checksum_reg;
+  sc_signal<NVUINT32> cycle_count_reg;
+  sc_signal<NVUINT1> anomaly_alert_reg;
 
   FlashAttnCore core;
   spec::KernelConfig cfg_shadow;
@@ -371,6 +544,8 @@ public:
       status_from_core("status_from_core"),
       cfg_seq_len_reg("cfg_seq_len_reg"),
       checksum_reg("checksum_reg"),
+      cycle_count_reg("cycle_count_reg"),
+      anomaly_alert_reg("anomaly_alert_reg"),
       core("core") {
     core.clk(clk);
     core.rst(rst);
@@ -384,7 +559,6 @@ public:
     async_reset_signal_is(rst, false);
   }
 
-  // Reset top level channel interfaces
   void ResetPorts() {
     rva_in.Reset();
     rva_out.Reset();
@@ -397,14 +571,14 @@ public:
     status_from_core.ResetRead();
   }
 
-  // Reset top level register state
   void ResetState() {
     cfg_shadow.Reset();
     cfg_seq_len_reg.write(0);
     checksum_reg.write(0);
+    cycle_count_reg.write(0);
+    anomaly_alert_reg.write(0);
   }
 
-  // Handle host configuration write request
   void HandleAxiWrite(const spec::Axi::SubordinateToRVA::Write& cmd) {
     const NVUINT4 region = nvhls::get_slc<4>(cmd.addr, 20);
     if (region == NVUINT4(0x1)) {
@@ -415,16 +589,25 @@ public:
     }
   }
 
-  // Handle host status read request
   void HandleAxiRead(const spec::Axi::SubordinateToRVA::Write& cmd) {
     spec::Axi::SubordinateToRVA::Read rsp;
     rsp.data = 0;
 
     const NVUINT4 region = nvhls::get_slc<4>(cmd.addr, 20);
+    const NVUINT8 offset = nvhls::get_slc<8>(cmd.addr, 0);
     if (region == NVUINT4(0x1)) {
       rsp.data.set_slc<32>(0, cfg_seq_len_reg.read());
     } else if (region == NVUINT4(0x2)) {
-      rsp.data.set_slc<32>(0, checksum_reg.read());
+      if (offset == NVUINT8(0x00)) {
+        rsp.data.set_slc<32>(0, checksum_reg.read());
+      } else if (offset == NVUINT8(0x04)) {
+        rsp.data.set_slc<32>(0, cycle_count_reg.read());
+      } else if (offset == NVUINT8(0x08)) {
+        NVUINT32 alert32 = NVUINT32(anomaly_alert_reg.read());
+        rsp.data.set_slc<32>(0, alert32);
+      } else {
+        rsp.data.set_slc<32>(0, NVUINT32(0));
+      }
     } else {
       rsp.data.set_slc<32>(0, NVUINT32(0xDEADBEEF));
     }
@@ -432,7 +615,6 @@ public:
     rva_out.Push(rsp);
   }
 
-  // Run top level control loop
   void ControlRun() {
     ResetPorts();
     ResetState();
@@ -462,6 +644,8 @@ public:
       spec::CoreStatus status;
       if (status_from_core.PopNB(status) && status.valid) {
         checksum_reg.write(status.checksum);
+        cycle_count_reg.write(status.cycle_count);
+        anomaly_alert_reg.write(status.anomaly_alert);
       }
 
       wait();

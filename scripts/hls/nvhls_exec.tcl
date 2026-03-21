@@ -1,4 +1,4 @@
-# Origin: adapted from Lab 2/Lab 3 scripts/hls/nvhls_exec.tcl.
+# Adapted from Lab 2
 source $env(HLS_SCRIPTS)/run_hls_global_setup.tcl
 
 namespace eval nvhls {
@@ -7,7 +7,7 @@ namespace eval nvhls {
         global env
         set USER_VARS {TOP_NAME CLK_PERIOD SRC_PATH SEARCH_PATH HLS_CATAPULT RUN_SCVERIFY COMPILER_FLAGS SYSTEMC_DESIGN RUN_CDESIGN_CHECKER}
 
-        echo "***USER SETTINGS***"
+        echo "USER SETTINGS"
         foreach var $USER_VARS {
             if [info exists env($var)] {
                 echo "$var = $env($var)"

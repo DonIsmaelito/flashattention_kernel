@@ -1,0 +1,20 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(make sim_test)",
+      "Bash(timeout 300 make hls)",
+      "Bash(find /Users/ismaelito/Developer/flashattention_kernel -not -path */.* -type d)",
+      "Bash(python3:*)",
+      "Bash(bash /Users/ismaelito/Developer/flashattention_kernel/scripts/run_estimates.sh)",
+      "Bash(gcc -O2 -Wall -I. -o flash_attn_host flash_attn_host.c)",
+      "Bash(./flash_attn_host 0 1024)",
+      "Bash(find reports:*)",
+      "Bash(cc -O2 -o cpu_baseline scripts/cpu_baseline.c -lm)",
+      "Bash(./cpu_baseline)",
+      "Bash(ls:*)",
+      "Bash(bash scripts/run_estimates.sh 2>&1)",
+      "Bash(cc -O3 -march=native -ffast-math -o cpu_opt scripts/cpu_baseline_optimized.c -lm)",
+      "Bash(./cpu_opt)"
+    ]
+  }
+}

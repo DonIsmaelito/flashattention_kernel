@@ -1,4 +1,5 @@
-// Origin: new file for this project, aligned to FlashAttention baseline assumptions.
+// FlashAttnSpec — Shared types and constants for the Flash Attention kernel
+// and anomaly detection pipeline.
 #ifndef __FLASHATTN_SPEC__
 #define __FLASHATTN_SPEC__
 
@@ -8,46 +9,70 @@
 
 namespace spec {
 
+// Core attention parameters
 static const int kHeadDim = 64;
-static const int kTileQ = 16;
-static const int kTileK = 16;
-static const int kMaxSeqLen = 1024;
+static const int kTileQ = 32;
+static const int kTileK = 32;
+static const int kMaxSeqLen = 512;
+static const int kNumPEs = 16;
 
-// Baseline fixed-point format for synthesizable v1 implementation.
+// kMaxSeqLen must be power of 2 for circular buffer bitwise addressing
+static_assert((kMaxSeqLen & (kMaxSeqLen - 1)) == 0,
+              "kMaxSeqLen must be a power of 2 for circular buffer bitwise addressing");
+
+// Multi-head configuration (compile-time, default 1)
+#ifndef FLASH_NUM_HEADS
+#define FLASH_NUM_HEADS 1
+#endif
+static const int kNumHeads = FLASH_NUM_HEADS;
+
+// Anomaly detection parameters
+static const int kNumFeatures = 32;
+static const int kMlpHidden = 128;
+static const int kTriggerInterval = 500;
+
+// Fixed-point types
+// 16-bit inputs map to one DSP48E2 per multiply.
+// Wider intermediates prevent overflow in dot products and softmax.
 using DataType = ac_fixed<16, 6, true, AC_RND, AC_SAT>;
 using ScoreType = ac_fixed<24, 10, true, AC_RND, AC_SAT>;
 using ExpType = ac_fixed<24, 8, false, AC_RND, AC_SAT>;
 using AccType = ac_fixed<32, 12, true, AC_RND, AC_SAT>;
 using IndexType = NVUINT16;
 
+// Vector types
 using QVecType = nvhls::nvhls_vector<DataType, kHeadDim>;
 using KVecType = nvhls::nvhls_vector<DataType, kHeadDim>;
 using VVecType = nvhls::nvhls_vector<DataType, kHeadDim>;
 using OVecType = nvhls::nvhls_vector<DataType, kHeadDim>;
+using FeatureVecType = nvhls::nvhls_vector<DataType, kNumFeatures>;
 
 struct KernelConfig {
   NVUINT1 is_valid;
   IndexType seq_len;
+  DataType anomaly_threshold;
 
-  // Reset kernel configuration registers
   void Reset() {
     is_valid = 0;
     seq_len = 0;
+    anomaly_threshold = DataType(0.5);
   }
 };
 
 struct CoreStatus {
   NVUINT1 valid;
   NVUINT32 checksum;
+  NVUINT32 cycle_count;
+  NVUINT1 anomaly_alert;
 
-  // Reset core status output fields
   void Reset() {
     valid = 0;
     checksum = 0;
+    cycle_count = 0;
+    anomaly_alert = 0;
   }
 };
 
-// Clamp runtime sequence length safely
 inline IndexType clamp_seq_len(IndexType seq_len) {
   if (seq_len > IndexType(kMaxSeqLen)) {
     return IndexType(kMaxSeqLen);

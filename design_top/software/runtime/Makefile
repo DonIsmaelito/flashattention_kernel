@@ -1,7 +1,13 @@
-# Origin: new placeholder for project runtime app build target.
+CC      ?= gcc
+CFLAGS  ?= -O2 -Wall -I.
+TARGET  := flash_attn_host
 
-all:
-	@echo "Runtime software target placeholder (add FlashAttn host app here)."
+all: $(TARGET)
+
+$(TARGET): flash_attn_host.c flash_attn_api.h
+	$(CC) $(CFLAGS) -o $@ $< -lrt
 
 clean:
-	@echo "Nothing to clean in runtime placeholder."
+	rm -f $(TARGET)
+
+.PHONY: all clean

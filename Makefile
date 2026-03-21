@@ -1,4 +1,4 @@
-# Origin: adapted from Lab 3 top-level Makefile (with project-specific target names).
+# Adapted from Lab 3 top-level Makefile
 DESIGN_NAME ?= FlashAttnKernel
 AWS_DESIGN_NAME ?= design_top
 SUBMISSION_NAME ?= flashattention-kernel-submission

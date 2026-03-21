@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Origin: adapted from Lab 2/Lab 3 design_top/setup.sh intent (env setup for AWS flow).
+# Adapted from Lab 2
 
 export REPO_TOP=$(realpath ../)
 export SRC_HOME=$(realpath ../src/)

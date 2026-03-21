@@ -1,4 +1,4 @@
-# Origin: adapted from Lab 2/Lab 3 HLS project Makefile pattern.
+# Adapted from Lab 2
 REPO_TOP ?= $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../..)
 export REPO_TOP
 export TOP_NAME ?= FlashAttnKernel

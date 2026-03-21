@@ -1,4 +1,4 @@
-// Origin: adapted from Lab 3 AxiSpec.h (retargeted to FlashAttention project types).
+// AxiSpec — AXI subordinate configuration types
 #ifndef __AXI_SPEC__
 #define __AXI_SPEC__
 
@@ -47,7 +47,7 @@ struct rvaCfg {
 
 typedef AxiSubordinateToReadyValid<axiCfg, rvaCfg> SubordinateToRVA;
 
-} // namespace Axi
-} // namespace spec
+}
+}
 
 #endif

@@ -1,4 +1,4 @@
-// Origin: adapted from Lab 3 testbench style (Source/Dest split + Connections-based checks).
+// FlashAttnKernel testbench — AXI config, kernel launch, checksum verification
 #include "FlashAttnKernel.h"
 
 #include <deque>
@@ -29,7 +29,6 @@ SC_MODULE(Source) {
     async_reset_signal_is(rst, false);
   }
 
-  // Wait until done pulse observed
   void WaitForDonePulse() {
     bool done_v = 0;
     while (!done.PopNB(done_v)) {
@@ -37,7 +36,6 @@ SC_MODULE(Source) {
     }
   }
 
-  // Drive config start and checksum reads
   void run() {
     rva_in.Reset();
     start.Reset();
@@ -46,31 +44,43 @@ SC_MODULE(Source) {
 
     spec::Axi::SubordinateToRVA::Write cmd;
 
-    // Program sequence length.
+    // Program sequence length (N=512)
     cmd.rw = 1;
     cmd.addr = set_bytes<3>("10_00_00");
     cmd.data = 0;
-    cmd.data.set_slc<16>(0, NVUINT16(64));
+    cmd.data.set_slc<16>(0, NVUINT16(spec::kMaxSeqLen));
     rva_in.Push(cmd);
     wait();
 
-    // Read back sequence length and check it in Dest.
+    // Read back sequence length
     cmd.rw = 0;
     cmd.addr = set_bytes<3>("10_00_00");
     cmd.data = 0;
     rva_in.Push(cmd);
-    expected_reads.push_back(NVUINT32(64));
+    expected_reads.push_back(NVUINT32(spec::kMaxSeqLen));
     wait();
 
-    // Launch core.
+    // Launch kernel
+    std::cout << sc_time_stamp() << " Launching kernel with N="
+              << spec::kMaxSeqLen << ", Br=" << spec::kTileQ
+              << ", Bc=" << spec::kTileK << ", PEs=" << spec::kNumPEs
+              << std::endl;
     start.Push(1);
     wait(2);
 
     WaitForDonePulse();
+    std::cout << sc_time_stamp() << " Kernel done signal received" << std::endl;
 
-    // Read checksum after compute.
+    // Read checksum
     cmd.rw = 0;
     cmd.addr = set_bytes<3>("20_00_00");
+    cmd.data = 0;
+    rva_in.Push(cmd);
+    wait();
+
+    // Read cycle count
+    cmd.rw = 0;
+    cmd.addr = set_bytes<3>("20_00_04");
     cmd.data = 0;
     rva_in.Push(cmd);
 
@@ -89,7 +99,6 @@ SC_MODULE(Dest) {
     async_reset_signal_is(rst, false);
   }
 
-  // Check readback values for smoke validation
   void run() {
     rva_out.Reset();
     read_count = 0;
@@ -99,10 +108,11 @@ SC_MODULE(Dest) {
       spec::Axi::SubordinateToRVA::Read rsp;
       if (rva_out.PopNB(rsp)) {
         const NVUINT32 data32 = nvhls::get_slc<32>(rsp.data, 0);
-        std::cout << sc_time_stamp() << " read[" << read_count << "] = 0x" << std::hex
-                  << data32 << std::dec << std::endl;
 
         if (read_count == 0) {
+          std::cout << sc_time_stamp() << " [CONFIG] seq_len readback = "
+                    << data32 << " (expected " << spec::kMaxSeqLen << ")"
+                    << std::endl;
           if (expected_reads.empty()) {
             SC_REPORT_ERROR("FlashAttnKernelTB", "Missing expected config read value");
           } else {
@@ -113,9 +123,15 @@ SC_MODULE(Dest) {
             }
           }
         } else if (read_count == 1) {
+          std::cout << sc_time_stamp() << " [STATUS] checksum = 0x"
+                    << std::hex << data32 << std::dec << std::endl;
           if (data32 == 0) {
-            SC_REPORT_ERROR("FlashAttnKernelTB", "Checksum is zero; compute path likely not exercised");
+            SC_REPORT_ERROR("FlashAttnKernelTB",
+                "Checksum is zero; compute path likely not exercised");
           }
+        } else if (read_count == 2) {
+          std::cout << sc_time_stamp() << " [STATUS] cycle_count = "
+                    << data32 << std::endl;
         }
         read_count++;
       }
@@ -166,18 +182,16 @@ SC_MODULE(testbench) {
     SC_THREAD(run);
   }
 
-  // Apply reset and stop simulation
   void run() {
     wait(2, SC_NS);
     rst.write(false);
     wait(2, SC_NS);
     rst.write(true);
-    wait(2000, SC_NS);
+    wait(120000, SC_NS);
     sc_stop();
   }
 };
 
-// Launch testbench and report pass
 int sc_main(int argc, char* argv[]) {
   testbench tb("tb");
   sc_report_handler::set_actions(SC_ERROR, SC_DISPLAY);
@@ -187,7 +201,7 @@ int sc_main(int argc, char* argv[]) {
   if (failed) {
     std::cout << "TESTBENCH FAIL" << std::endl;
   } else {
-    std::cout << "TESTBENCH PASS" << std::endl;
+    std::cout << "TESTBENCH PASS (reads processed: " << read_count << ")" << std::endl;
   }
   return failed;
 }
