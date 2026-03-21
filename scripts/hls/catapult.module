@@ -1,5 +1,5 @@
 #%Module
 set root /cad/mentor/2024.2_1
-prepend-path PATH $root/bin
-prepend-path LD_LIBRARY_PATH $root/lib
+prepend-path PATH $root/Mgc_home/bin
+prepend-path LD_LIBRARY_PATH $root/Mgc_home/shared/lib
 setenv CATAPULT_HOME $root
