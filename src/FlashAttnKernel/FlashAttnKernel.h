@@ -11,7 +11,6 @@
 #ifndef __FLASHATTNKERNEL__
 #define __FLASHATTNKERNEL__
 
-#include <ac_math/ac_exp_pwl.h>
 #include <nvhls_connections.h>
 #include <nvhls_module.h>
 #include <systemc.h>
@@ -36,10 +35,28 @@ inline spec::ScoreType DotProduct(
   return sum;
 }
 
-// Piecewise-linear exponential approximation for online softmax
+// Piecewise-linear exp approximation for online softmax
+// 4-segment PWL on [-8, 0], clamped outside that range
+// Sufficient for softmax where inputs are shifted by row-max (<= 0)
 inline spec::ExpType ExpApprox(const spec::ScoreType& x) {
   spec::ExpType y;
-  ac_math::ac_exp_pwl(x, y);
+  if (x >= spec::ScoreType(0.0)) {
+    y = spec::ExpType(1.0);
+  } else if (x >= spec::ScoreType(-1.0)) {
+    spec::ScoreType t = x + spec::ScoreType(1.0);
+    y = spec::ExpType(0.6321) * spec::ExpType(t) + spec::ExpType(0.3679);
+  } else if (x >= spec::ScoreType(-2.0)) {
+    spec::ScoreType t = x + spec::ScoreType(2.0);
+    y = spec::ExpType(0.2325) * spec::ExpType(t) + spec::ExpType(0.1353);
+  } else if (x >= spec::ScoreType(-4.0)) {
+    spec::ScoreType t = x + spec::ScoreType(4.0);
+    y = spec::ExpType(0.0677) * spec::ExpType(t) + spec::ExpType(0.0183);
+  } else if (x >= spec::ScoreType(-8.0)) {
+    spec::ScoreType t = x + spec::ScoreType(8.0);
+    y = spec::ExpType(0.0183) * spec::ExpType(t) + spec::ExpType(0.000335);
+  } else {
+    y = spec::ExpType(0.0);
+  }
   return y;
 }
 
