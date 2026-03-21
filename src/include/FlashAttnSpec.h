@@ -6,7 +6,9 @@
 #include <ac_fixed.h>
 #include <nvhls_int.h>
 #include <nvhls_vector.h>
-#include <connections/marshaller.h>
+
+// Forward declaration for Connections marshalling support
+template <unsigned int Size> class Marshaller;
 
 namespace spec {
 
