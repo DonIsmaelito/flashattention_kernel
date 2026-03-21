@@ -14,7 +14,7 @@ MATCHLIB_HOME ?= $(CATAPULT_HOME)/Mgc_home/shared/pkgs/matchlib/cmod
 CC = g++
 
 INCDIR ?=
-INCDIR += -I. -I$(SYSTEMC_HOME)/include -I$(BOOST_INCL) -I$(CATAPULT_HOME)/Mgc_home/shared/include -I$(INCLUDE)
+INCDIR += -I. -I$(SYSTEMC_HOME)/include -I$(BOOST_INCL) -I$(CATAPULT_HOME)/Mgc_home/shared/include -I$(CATAPULT_HOME)/Mgc_home/shared/pkgs/ac_math/include -I$(INCLUDE)
 INCDIR += -I$(CONNECTIONS_HOME)/include
 INCDIR += -I$(RAPIDJSON_HOME)/include
 INCDIR += -I$(MATCHLIB_HOME)/include
