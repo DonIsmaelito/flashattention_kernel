@@ -82,6 +82,12 @@ struct KernelConfig {
     os << "valid=" << v.is_valid << " seq_len=" << v.seq_len;
     return os;
   }
+
+  inline bool operator==(const KernelConfig& rhs) const {
+    return is_valid == rhs.is_valid &&
+           seq_len == rhs.seq_len &&
+           anomaly_threshold == rhs.anomaly_threshold;
+  }
 };
 
 struct CoreStatus {
@@ -121,6 +127,13 @@ struct CoreStatus {
                                           const CoreStatus& v) {
     os << "valid=" << v.valid << " cycles=" << v.cycle_count;
     return os;
+  }
+
+  inline bool operator==(const CoreStatus& rhs) const {
+    return valid == rhs.valid &&
+           checksum == rhs.checksum &&
+           cycle_count == rhs.cycle_count &&
+           anomaly_alert == rhs.anomaly_alert;
   }
 };
 
